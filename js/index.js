@@ -50,6 +50,11 @@ function getClassCssClass(className) {
     return CLASS_MAP[className] || '';
 }
 
+function isBlankTheme(theme) {
+    const text = (theme || '').trim();
+    return !text || text.includes('提出待ち') || text.includes('未設定');
+}
+
 function createGroupCard(group) {
     const card = document.createElement('article');
     const classCss = getClassCssClass(group.class);
@@ -69,14 +74,13 @@ function createGroupCard(group) {
     meta.appendChild(groupLabel);
     card.appendChild(meta);
 
-    const theme = document.createElement('h3');
-    theme.className = 'group-theme';
-    const themeText = group.theme || '（テーマ提出待ち）';
-    theme.textContent = themeText;
-    if (themeText.includes('提出待ち') || themeText.includes('未設定')) {
-        theme.classList.add('is-pending');
+    const themeText = (group.theme || '').trim();
+    if (!isBlankTheme(themeText)) {
+        const theme = document.createElement('h3');
+        theme.className = 'group-theme';
+        theme.textContent = themeText;
+        card.appendChild(theme);
     }
-    card.appendChild(theme);
 
     const pdfUrl = (group.pdfUrl || '').trim();
 
@@ -208,7 +212,9 @@ async function loadCSV() {
 
             const sorted = GROUP_ORDER.map((g) =>
                 groups.find((item) => normalizeGroupName(item.group) === g)
-            ).filter(Boolean);
+            ).filter((group) => group && (!isBlankTheme(group.theme) || (group.pdfUrl || '').trim()));
+
+            if (!sorted.length) return;
 
             const block = document.createElement('section');
             block.className = 'class-block';
