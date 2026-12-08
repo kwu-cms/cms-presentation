@@ -241,6 +241,7 @@ async function loadCSV() {
 
         buildClassFilter('all');
         initScrollReveal();
+        initSlideCarousel(orderedSlideGroups(cardsData));
     } catch (error) {
         console.error(error);
         container.innerHTML = `
@@ -250,6 +251,223 @@ async function loadCSV() {
             </div>
         `;
     }
+}
+
+function orderedSlideGroups(cardsData) {
+    const byClass = {};
+    cardsData.forEach((card) => {
+        if (!byClass[card.class]) byClass[card.class] = [];
+        byClass[card.class].push(card);
+    });
+
+    const slides = [];
+    CLASS_ORDER.forEach((className) => {
+        const groups = byClass[className] || [];
+        GROUP_ORDER.forEach((groupName) => {
+            const item = groups.find((group) => normalizeGroupName(group.group) === groupName);
+            if (!item || !(item.pdfUrl || '').trim()) return;
+            slides.push(item);
+        });
+    });
+    for (let i = slides.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [slides[i], slides[j]] = [slides[j], slides[i]];
+    }
+    return slides;
+}
+
+function thumbnailUrl(pdfUrl) {
+    const file = pdfUrl.split('/').pop().replace(/\.pdf$/i, '');
+    return `images/2026/${file}.jpg`;
+}
+
+function createSlideCard(group, clone) {
+    const link = document.createElement('a');
+    link.className = `slide-card class-${getClassCssClass(group.class)}`;
+    link.href = group.pdfUrl;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    const title = (group.theme || '').trim();
+    link.setAttribute('aria-label', `${group.class} ${normalizeGroupName(group.group)} ${title}のPDFを開く`);
+    if (clone) {
+        link.tabIndex = -1;
+        link.setAttribute('aria-hidden', 'true');
+    }
+
+    const image = document.createElement('img');
+    image.src = thumbnailUrl(group.pdfUrl);
+    image.alt = '';
+    image.loading = 'lazy';
+    link.appendChild(image);
+
+    const body = document.createElement('div');
+    body.className = 'slide-card-body';
+
+    const meta = document.createElement('p');
+    meta.className = 'slide-card-meta';
+    const classLabel = document.createElement('span');
+    classLabel.className = 'slide-card-class';
+    classLabel.textContent = group.class.replace('クラス', '');
+    const groupLabel = document.createElement('span');
+    groupLabel.className = 'slide-card-group';
+    groupLabel.textContent = normalizeGroupName(group.group);
+    meta.append(classLabel, groupLabel);
+
+    const theme = document.createElement('p');
+    theme.className = 'slide-card-theme';
+    theme.textContent = title;
+    body.append(meta, theme);
+    link.appendChild(body);
+    return link;
+}
+
+function initSlideCarousel(groups) {
+    const section = document.getElementById('slide-carousel');
+    const track = document.getElementById('slide-carousel-track');
+    if (!section || !track || !groups.length) return;
+
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const count = groups.length;
+    let index = 0;
+    let timer = 0;
+    let animating = false;
+    let swiped = false;
+
+    function visibleCount() {
+        if (window.innerWidth <= 700) return 1;
+        if (window.innerWidth <= 1100) return 3;
+        return 5;
+    }
+
+    function pitch() {
+        const card = track.querySelector('.slide-card');
+        if (!card) return 0;
+        const styles = getComputedStyle(track);
+        const gap = parseFloat(styles.columnGap || styles.gap) || 0;
+        return card.getBoundingClientRect().width + gap;
+    }
+
+    function place(instant) {
+        track.classList.toggle('is-instant', instant);
+        track.style.transform = `translate3d(${-index * pitch()}px, 0, 0)`;
+        if (instant) {
+            track.getBoundingClientRect();
+            track.classList.remove('is-instant');
+        }
+    }
+
+    function go(delta) {
+        if (animating || !delta) return;
+        const next = index + delta;
+        if (next < 0) {
+            index = count;
+            place(true);
+            requestAnimationFrame(() => {
+                index = count - 1;
+                animating = !reduced;
+                place(reduced);
+                if (reduced) animating = false;
+            });
+            return;
+        }
+        if (next > count) return;
+        index = next;
+        if (reduced) {
+            if (index >= count) index = 0;
+            place(true);
+            return;
+        }
+        animating = true;
+        place(false);
+    }
+
+    track.replaceChildren();
+    groups.forEach((group) => track.appendChild(createSlideCard(group, false)));
+    groups.forEach((group) => track.appendChild(createSlideCard(group, true)));
+    section.style.setProperty('--carousel-visible', String(visibleCount()));
+    section.hidden = false;
+
+    track.addEventListener('transitionend', (event) => {
+        if (event.target !== track || event.propertyName !== 'transform') return;
+        animating = false;
+        if (index >= count) {
+            index %= count;
+            place(true);
+        }
+    });
+
+    section.querySelectorAll('.slide-chevron').forEach((button) => {
+        button.addEventListener('click', () => {
+            go(Number(button.dataset.dir));
+            restart();
+        });
+    });
+
+    const viewport = section.querySelector('.slide-viewport');
+    let pointerX = null;
+    viewport.addEventListener('pointerdown', (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        pointerX = event.clientX;
+    });
+    viewport.addEventListener('pointerup', (event) => {
+        if (pointerX == null) return;
+        const delta = event.clientX - pointerX;
+        pointerX = null;
+        if (Math.abs(delta) < 48) return;
+        swiped = true;
+        go(delta < 0 ? 1 : -1);
+        restart();
+    });
+    viewport.addEventListener('pointercancel', () => {
+        pointerX = null;
+    });
+    viewport.addEventListener('click', (event) => {
+        if (!swiped) return;
+        event.preventDefault();
+        event.stopPropagation();
+        swiped = false;
+    }, true);
+
+    function stop() {
+        window.clearInterval(timer);
+        timer = 0;
+    }
+
+    function start() {
+        if (reduced || document.hidden) return;
+        stop();
+        timer = window.setInterval(() => go(1), 3800);
+    }
+
+    function restart() {
+        stop();
+        start();
+    }
+
+    section.addEventListener('mouseenter', stop);
+    section.addEventListener('mouseleave', start);
+    section.addEventListener('focusin', stop);
+    section.addEventListener('focusout', (event) => {
+        if (!section.contains(event.relatedTarget)) start();
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stop();
+        else start();
+    });
+
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => {
+            section.style.setProperty('--carousel-visible', String(visibleCount()));
+            place(true);
+        }, 120);
+    });
+
+    requestAnimationFrame(() => {
+        place(true);
+        start();
+    });
 }
 
 document.addEventListener('DOMContentLoaded', () => {
